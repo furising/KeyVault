@@ -9,11 +9,21 @@ interface SearchBarProps {
   /** 防抖等待期间显示轻量反馈 */
   pending?: boolean;
   onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
+  /** 搜索框失去焦点时回调（参数为当前输入值） */
+  onBlur?: (value: string) => void;
   className?: string;
 }
 
 /** 搜索栏 - 圆角胶囊设计 */
-export default function SearchBar({ value, onChange, autoFocus, pending, onKeyDown, className }: SearchBarProps) {
+export default function SearchBar({
+  value,
+  onChange,
+  autoFocus,
+  pending,
+  onKeyDown,
+  onBlur,
+  className,
+}: SearchBarProps) {
   return (
     <div className={cn("relative", className)}>
       <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground/60" />
@@ -26,6 +36,7 @@ export default function SearchBar({ value, onChange, autoFocus, pending, onKeyDo
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={onKeyDown}
+        onBlur={(e) => onBlur?.(e.currentTarget.value)}
       />
       <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center">
         {pending && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin text-muted-foreground/60" />}

@@ -14,8 +14,8 @@ const KEYS = {
 /** 默认快捷键 */
 export const DEFAULT_TOGGLE_PRIVATE_HOTKEY = "F8";
 
-/** 默认自动锁定超时（秒），0 表示立即锁定，-1 表示不自动锁定 */
-export const DEFAULT_AUTO_LOCK_TIMEOUT = 30;
+/** 默认自动锁定超时（秒）：切后台/失焦 5 分钟后自动锁定；0 表示立即锁定，-1 表示不自动锁定 */
+export const DEFAULT_AUTO_LOCK_TIMEOUT = 300;
 
 interface SettingsState {
   /** 切换私密分组的快捷键 */

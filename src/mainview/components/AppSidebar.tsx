@@ -42,6 +42,8 @@ interface AppSidebarProps {
   onExport?: () => void;
   onImport?: () => void;
   onLock?: () => void;
+  /** 移动端抽屉模式：占满抽屉宽度并隐藏顶部搜索框（搜索统一由顶部栏提供） */
+  compact?: boolean;
 }
 
 /** 侧边栏组件 - 图片参考设计 */
@@ -52,6 +54,7 @@ export default function AppSidebar({
   onExport,
   onImport,
   onLock,
+  compact = false,
 }: AppSidebarProps) {
   const {
     groups,
@@ -101,14 +104,21 @@ export default function AppSidebar({
   };
 
   return (
-    <div className="flex h-full w-56 flex-col border-r border-sidebar-border bg-sidebar md:w-56">
-      {/* 搜索框 */}
-      <div className="px-4 pb-3 pt-4">
-        <SearchBar value={searchValue} onChange={onSearchChange || (() => {})} />
-      </div>
+    <div
+      className={cn(
+        "flex h-full flex-col bg-sidebar",
+        compact ? "w-full pt-[env(safe-area-inset-top,0px)]" : "w-56 border-r border-sidebar-border",
+      )}
+    >
+      {/* 搜索框：移动端抽屉由顶部栏提供搜索入口，此处隐藏 */}
+      {!compact && (
+        <div className="px-4 pb-3 pt-4">
+          <SearchBar value={searchValue} onChange={onSearchChange || (() => {})} />
+        </div>
+      )}
 
       {/* 分组标题 */}
-      <div className="flex items-center justify-between px-5 pb-2">
+      <div className={cn("flex items-center justify-between px-5 pb-2", compact && "pt-5")}>
         <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">分组</span>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -147,6 +157,7 @@ export default function AppSidebar({
           icon={getGroupIcon(ungroupedName)}
           label={ungroupedName}
           count={ungroupedCount}
+          compact={compact}
           onClick={() => handleSetFilter("ungrouped")}
           onEdit={() => setEditUngrouped(true)}
         />
@@ -160,6 +171,7 @@ export default function AppSidebar({
             label={g.name}
             count={counts[g.id] || 0}
             isPrivate={!!g.is_private}
+            compact={compact}
             onClick={() => handleSetFilter(g.id)}
             onEdit={() => handleEditGroup({ id: g.id, name: g.name })}
             onDelete={() => handleDeleteGroup(g.id)}
@@ -308,6 +320,7 @@ function GroupNavItem({
   label,
   count,
   isPrivate,
+  compact,
   onClick,
   onEdit,
   onDelete,
@@ -317,6 +330,7 @@ function GroupNavItem({
   label: string;
   count: number;
   isPrivate?: boolean;
+  compact?: boolean;
   onClick: () => void;
   onEdit: () => void;
   onDelete?: () => void;
@@ -349,7 +363,10 @@ function GroupNavItem({
           <Button
             variant="ghost"
             size="icon"
-            className="h-6 w-6 shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
+            className={cn(
+              "h-8 w-8 shrink-0 transition-opacity hover:text-foreground focus-visible:outline-none",
+              compact ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+            )}
           >
             <MoreHorizontal className="h-3 w-3" />
           </Button>

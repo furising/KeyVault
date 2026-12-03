@@ -1,0 +1,4 @@
+{
+  "default": "public/icon.svg",
+  "android_fg": "src-tauri/icons/android-foreground.png"
+}

@@ -51,6 +51,26 @@ function getColorByName(name: string) {
   return ICON_COLORS[Math.abs(hash) % ICON_COLORS.length];
 }
 
+/**
+ * 私密模式徽标：内嵌在标题栏中，替代原来会推动页面的独立提示条。
+ * 不显示时返回 null，不占据任何布局空间，因此开关切换不会改变标题栏高度。
+ */
+function PrivateModeBadge({ visible, hotkey, onClick }: { visible: boolean; hotkey: string; onClick: () => void }) {
+  if (!visible) return null;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={`关闭私密模式 (${hotkey})`}
+      aria-label="关闭私密模式"
+      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 text-[11px] font-medium text-amber-600 transition-colors hover:bg-amber-500/20 dark:text-amber-400"
+    >
+      <EyeOff className="h-3 w-3" />
+      私密
+    </button>
+  );
+}
+
 /** 密码库主页面 - 三栏布局（响应式） */
 export default function VaultPage() {
   const { toast } = useToast();
@@ -149,26 +169,42 @@ export default function VaultPage() {
   useEffect(() => {
     let lockTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
-        if (autoLockTimeout === -1) return;
-        if (autoLockTimeout === 0) {
-          lock();
-        } else {
-          lockTimer = setTimeout(() => lock(), autoLockTimeout * 1000);
-        }
-      } else {
-        if (lockTimer) {
-          clearTimeout(lockTimer);
-          lockTimer = null;
-        }
+    const clearTimer = () => {
+      if (lockTimer !== null) {
+        clearTimeout(lockTimer);
+        lockTimer = null;
       }
     };
 
+    /** 切后台或失去焦点：重新开始倒计时（先清除旧计时，避免叠加） */
+    const startTimer = () => {
+      clearTimer();
+      if (autoLockTimeout === -1) return; // 用户关闭了自动锁定
+      if (autoLockTimeout === 0) {
+        lock();
+        return;
+      }
+      lockTimer = setTimeout(() => {
+        lockTimer = null;
+        lock();
+      }, autoLockTimeout * 1000);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") startTimer();
+      else clearTimer();
+    };
+    const handleBlur = () => startTimer();
+    const handleFocus = () => clearTimer();
+
     document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("blur", handleBlur);
+    window.addEventListener("focus", handleFocus);
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
-      if (lockTimer) clearTimeout(lockTimer);
+      window.removeEventListener("blur", handleBlur);
+      window.removeEventListener("focus", handleFocus);
+      clearTimer();
     };
   }, [lock, autoLockTimeout]);
 
@@ -252,6 +288,18 @@ export default function VaultPage() {
       showPrivate,
       showResultToast,
     ],
+  );
+
+  /** 点击展开行以外的任意区域（其它行、标题栏、空白区等）时收起左滑删除按钮 */
+  const handleRootPointerDownCapture = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const rowEl = (e.target as HTMLElement).closest("[data-swipe-row-id]");
+      const rowId = rowEl ? Number(rowEl.getAttribute("data-swipe-row-id")) : null;
+      if (rowId !== openSwipeId) {
+        setOpenSwipeId(null);
+      }
+    },
+    [openSwipeId],
   );
 
   const handleDelete = useCallback((entry: PasswordEntry) => {
@@ -429,7 +477,7 @@ export default function VaultPage() {
   };
 
   return (
-    <div className="flex h-screen flex-col bg-card">
+    <div className="flex h-screen flex-col bg-card" onPointerDownCapture={handleRootPointerDownCapture}>
       {/* 标题栏拖拽区域：仅桌面端需要，移动端改为把安全区并入顶部栏，避免顶部过高 */}
       {!isCompactLayout && (
         <div
@@ -438,20 +486,6 @@ export default function VaultPage() {
           onMouseDown={() => getCurrentWindow().startDragging()}
         />
       )}
-      {/* 私密模式提示条 */}
-      {showPrivate && (
-        <div className="flex items-center justify-center gap-2 bg-amber-500/10 px-4 py-1.5 text-xs font-medium text-amber-600 dark:text-amber-400">
-          <EyeOff className="h-3.5 w-3.5" />
-          <span>私密模式已开启 — 正在显示私密分组内容</span>
-          <button
-            onClick={togglePrivate}
-            className="ml-2 rounded px-1.5 py-0.5 text-[10px] font-semibold hover:bg-amber-500/20"
-          >
-            关闭 ({togglePrivateHotkey})
-          </button>
-        </div>
-      )}
-
       {isCompactLayout ? (
         /* ===== 移动端 / 平板端布局 ===== */
         <>
@@ -480,6 +514,13 @@ export default function VaultPage() {
                       onChange={setSearch}
                       autoFocus
                       pending={isPendingSearch}
+                      onBlur={(currentValue) => {
+                        // 失焦且没有输入内容时，直接回到列表主页
+                        if (!currentValue.trim()) {
+                          setSearchOpen(false);
+                          setOpenSwipeId(null);
+                        }
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === "Escape") {
                           setSearchOpen(false);
@@ -500,7 +541,10 @@ export default function VaultPage() {
                     >
                       <Menu className="h-5 w-5" />
                     </Button>
-                    <h1 className="min-w-0 flex-1 truncate px-1 text-base font-semibold">{getListTitle()}</h1>
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5 px-1">
+                      <h1 className="min-w-0 truncate text-base font-semibold">{getListTitle()}</h1>
+                      <PrivateModeBadge visible={showPrivate} hotkey={togglePrivateHotkey} onClick={togglePrivate} />
+                    </div>
                     <Button
                       size="icon"
                       variant="ghost"
@@ -595,6 +639,7 @@ export default function VaultPage() {
                       return (
                         <div
                           key={pw.id}
+                          data-swipe-row-id={pw.id}
                           style={{
                             position: "absolute",
                             top: 0,
@@ -648,6 +693,7 @@ export default function VaultPage() {
           <Sheet open={sidebarOpen} onOpenChange={(v) => !v && closeSidebar()}>
             <SheetContent side="left" className="w-[min(280px,80vw)] p-0" {...swipeCloseDrawerGesture.handlers}>
               <AppSidebar
+                compact
                 searchValue={searchKeyword}
                 onSearchChange={setSearch}
                 onFilterChange={handleSidebarFilterChange}
@@ -668,7 +714,10 @@ export default function VaultPage() {
               <span className="text-lg font-bold tracking-tight">KeyVault</span>
             </div>
             <div className="flex w-80 items-center justify-between border-r border-border/60 px-4 py-3 lg:w-[340px]">
-              <h1 className="text-base font-bold">{getListTitle()}</h1>
+              <div className="flex min-w-0 items-center gap-2">
+                <h1 className="min-w-0 truncate text-base font-bold">{getListTitle()}</h1>
+                <PrivateModeBadge visible={showPrivate} hotkey={togglePrivateHotkey} onClick={togglePrivate} />
+              </div>
               <Button
                 size="sm"
                 className="h-8 gap-1.5 rounded-lg bg-foreground px-3 text-xs text-background hover:bg-foreground/90 dark:bg-foreground dark:text-background dark:hover:bg-foreground/80"

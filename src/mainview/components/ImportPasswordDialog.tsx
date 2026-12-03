@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Loader2 } from "lucide-react";
+import { describeError } from "@/lib/utils";
 
 interface ImportPasswordDialogProps {
   open: boolean;
@@ -45,7 +46,7 @@ export default function ImportPasswordDialog({ open, onClose, onConfirm }: Impor
       await onConfirm(password);
       handleClose();
     } catch (e) {
-      setError((e as Error).message);
+      setError(describeError(e));
     } finally {
       setLoading(false);
     }

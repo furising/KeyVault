@@ -3,6 +3,7 @@
  */
 import { create } from "zustand";
 import { passwordApi, type PasswordEntry, type CreatePasswordInput } from "@/lib/api";
+import { describeError } from "@/lib/utils";
 import { type FilterType } from "./groupStore";
 
 interface PasswordState {
@@ -10,6 +11,8 @@ interface PasswordState {
   /** 当前选中的密码详情 */
   selected: PasswordEntry | null;
   loading: boolean;
+  /** 列表加载失败原因，null 表示正常 */
+  error: string | null;
   searchKeyword: string;
   /** 加载密码列表 */
   loadPasswords: (filter: FilterType, search?: string, showPrivate?: boolean) => Promise<void>;
@@ -31,10 +34,11 @@ export const usePasswordStore = create<PasswordState>((set, get) => ({
   passwords: [],
   selected: null,
   loading: false,
+  error: null,
   searchKeyword: "",
 
   loadPasswords: async (filter, search, showPrivate = false) => {
-    set({ loading: true });
+    set({ loading: true, error: null });
     try {
       let passwords: PasswordEntry[];
       if (search) {
@@ -46,9 +50,10 @@ export const usePasswordStore = create<PasswordState>((set, get) => ({
       } else {
         passwords = await passwordApi.getAll(filter);
       }
-      set({ passwords, loading: false });
-    } catch {
-      set({ loading: false });
+      set({ passwords, loading: false, error: null });
+    } catch (e) {
+      // 不再静默失败：列表需要展示明确错误态与重试入口
+      set({ passwords: [], loading: false, error: describeError(e) });
     }
   },
 

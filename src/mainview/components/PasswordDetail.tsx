@@ -10,7 +10,7 @@ import { getPasswordStrength } from "@/lib/passwordStrength";
 interface PasswordDetailProps {
   entry: PasswordEntry;
   onEdit: (entry: PasswordEntry) => void;
-  onDelete: (id: number) => void;
+  onDelete: (entry: PasswordEntry) => void;
 }
 
 /** 密码详情面板 - 纯内容区域（标题栏已移至顶部统一栏） */

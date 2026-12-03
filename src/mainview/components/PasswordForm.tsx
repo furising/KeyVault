@@ -18,7 +18,8 @@ import { totpApi } from "@/lib/api";
 interface PasswordFormProps {
   open: boolean;
   onClose: () => void;
-  onSubmit: (input: CreatePasswordInput) => void;
+  /** 返回 true 表示保存成功，表单才会关闭；失败时保留输入便于重试 */
+  onSubmit: (input: CreatePasswordInput) => Promise<boolean> | boolean;
   initialData?: PasswordEntry | null;
   defaultGroupId?: number | null;
 }
@@ -31,6 +32,7 @@ export default function PasswordForm({ open, onClose, onSubmit, initialData, def
   const [genOptions, setGenOptions] = useState<GenerateOptions>(DEFAULT_OPTIONS);
   const [totpInput, setTotpInput] = useState("");
   const [totpError, setTotpError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState<CreatePasswordInput>({
     app_name: initialData?.app_name ?? "",
     username: initialData?.username ?? "",
@@ -59,7 +61,16 @@ export default function PasswordForm({ open, onClose, onSubmit, initialData, def
       setTotpInput(initialData?.totp_secret ?? "");
       setTotpError("");
     } else {
-      setForm({ app_name: "", username: "", password: "", url: "", email: "", description: "", group_id: null, totp_secret: null });
+      setForm({
+        app_name: "",
+        username: "",
+        password: "",
+        url: "",
+        email: "",
+        description: "",
+        group_id: null,
+        totp_secret: null,
+      });
       setTotpInput("");
       setTotpError("");
     }
@@ -80,11 +91,16 @@ export default function PasswordForm({ open, onClose, onSubmit, initialData, def
     setGenOpen(false);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.app_name || !form.username || !form.password) return;
-    onSubmit(form);
-    onClose();
+    if (submitting || !form.app_name || !form.username || !form.password) return;
+    setSubmitting(true);
+    try {
+      const ok = await onSubmit(form);
+      if (ok) onClose();
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const isEdit = !!initialData;
@@ -159,7 +175,7 @@ export default function PasswordForm({ open, onClose, onSubmit, initialData, def
                     <PopoverContent className="w-72" align="end">
                       <div className="space-y-3">
                         <div className="text-sm font-medium">生成密码</div>
-                        <div className="rounded-md bg-muted/50 p-2 font-mono text-xs break-all leading-relaxed">
+                        <div className="break-all rounded-md bg-muted/50 p-2 font-mono text-xs leading-relaxed">
                           {genPreview}
                         </div>
                         <div className="space-y-2">
@@ -273,10 +289,13 @@ export default function PasswordForm({ open, onClose, onSubmit, initialData, def
                 setTotpInput(val);
                 setTotpError("");
                 if (val.startsWith("otpauth://")) {
-                  totpApi.parseUri(val).then((secret) => {
-                    setTotpInput(secret);
-                    update("totp_secret", secret || null);
-                  }).catch((err) => setTotpError(String(err)));
+                  totpApi
+                    .parseUri(val)
+                    .then((secret) => {
+                      setTotpInput(secret);
+                      update("totp_secret", secret || null);
+                    })
+                    .catch((err) => setTotpError(String(err)));
                 } else {
                   update("totp_secret", val.trim() || null);
                 }
@@ -295,9 +314,9 @@ export default function PasswordForm({ open, onClose, onSubmit, initialData, def
             <Button
               type="submit"
               className="gradient-primary h-10 border-0 px-6 text-white shadow-md hover:brightness-110"
-              disabled={!form.app_name || !form.username || !form.password}
+              disabled={submitting || !form.app_name || !form.username || !form.password}
             >
-              {isEdit ? "保存更改" : "添加"}
+              {submitting ? "保存中..." : isEdit ? "保存更改" : "添加"}
             </Button>
           </DialogFooter>
         </form>
@@ -319,7 +338,15 @@ function FormField({ label, required, children }: { label: string; required?: bo
 }
 
 /** 生成器选项开关 */
-function ToggleOption({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
+function ToggleOption({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+}) {
   return (
     <div className="flex items-center justify-between rounded-md border px-2 py-1.5">
       <span className="text-xs">{label}</span>

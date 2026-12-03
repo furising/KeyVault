@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useAuthStore } from "@/stores/authStore";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Fingerprint, Unlock, Eye, EyeOff } from "lucide-react";
+import { Unlock, Eye, EyeOff } from "lucide-react";
 
 /** 解锁页面 - 极简安全风格 */
 export default function UnlockPage() {

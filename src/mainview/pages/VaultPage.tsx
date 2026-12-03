@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from "react";
-import { Plus, KeyRound, Menu, ArrowLeft, Pencil, Trash2, EyeOff } from "lucide-react";
+import { Plus, KeyRound, Menu, ArrowLeft, Pencil, Trash2, EyeOff, Search, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -9,13 +9,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetDescription,
-} from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { useToast } from "@/hooks/use-toast";
 import { useGroupStore } from "@/stores/groupStore";
 import { usePasswordStore } from "@/stores/passwordStore";
@@ -31,7 +25,9 @@ import PasswordCard from "@/components/PasswordCard";
 import PasswordDetail from "@/components/PasswordDetail";
 import PasswordForm from "@/components/PasswordForm";
 import ImportPasswordDialog from "@/components/ImportPasswordDialog";
-import { cn } from "@/lib/utils";
+import SearchBar from "@/components/SearchBar";
+import SwipeableRow from "@/components/SwipeableRow";
+import { cn, describeError } from "@/lib/utils";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 /** 预定义的图标颜色 */
@@ -58,13 +54,13 @@ function getColorByName(name: string) {
 /** 密码库主页面 - 三栏布局（响应式） */
 export default function VaultPage() {
   const { toast } = useToast();
-  const { activeFilter, showPrivate, groups, loadGroups, togglePrivate } =
-    useGroupStore();
+  const { activeFilter, showPrivate, groups, loadGroups, togglePrivate } = useGroupStore();
   const { togglePrivateHotkey, autoLockTimeout, loadSettings } = useSettingsStore();
   const {
     passwords,
     selected,
     loading,
+    error,
     searchKeyword,
     loadPasswords,
     selectPassword,
@@ -75,14 +71,23 @@ export default function VaultPage() {
     refreshSelected,
   } = usePasswordStore();
   const { lock } = useAuthStore();
-  const { isMobile, isTablet, sidebarOpen, mobileView, openSidebar, closeSidebar, showDetail, hideDetail } = useResponsive();
+  const { isMobile, isTablet, sidebarOpen, mobileView, openSidebar, closeSidebar, showDetail, hideDetail } =
+    useResponsive();
 
   const debouncedSearch = useSearch(searchKeyword, 300);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editEntry, setEditEntry] = useState<PasswordEntry | null>(null);
-  const [deleteId, setDeleteId] = useState<number | null>(null);
+  /** 待确认删除的条目（保存整条，避免搜索/筛选后找不到名称） */
+  const [deleteTarget, setDeleteTarget] = useState<PasswordEntry | null>(null);
   const [importData, setImportData] = useState<unknown>(null);
+  /** 移动端顶部搜索态 */
+  const [searchOpen, setSearchOpen] = useState(false);
+  /** 当前左滑展开的行，同一时刻只允许一行展开 */
+  const [openSwipeId, setOpenSwipeId] = useState<number | null>(null);
+
+  const isPendingSearch = searchKeyword !== debouncedSearch;
+  const isCompactLayout = isMobile || isTablet;
 
   // 虚拟列表 ref
   const listParentRef = useRef<HTMLDivElement>(null);
@@ -168,6 +173,7 @@ export default function VaultPage() {
   }, [lock, autoLockTimeout]);
 
   useEffect(() => {
+    setOpenSwipeId(null);
     loadPasswords(activeFilter, debouncedSearch, showPrivate);
     selectPassword(null);
     if (isMobile) {
@@ -177,6 +183,8 @@ export default function VaultPage() {
 
   useEffect(() => {
     setSearch("");
+    setSearchOpen(false);
+    setOpenSwipeId(null);
   }, [activeFilter]);
 
   useEffect(() => {
@@ -189,53 +197,93 @@ export default function VaultPage() {
     }
   }, [showPrivate, loadGroups]);
 
+  /** 操作成功后的提示：若列表刷新失败，明确告知用户而不是假装一切正常 */
+  const showResultToast = useCallback(
+    (title: string, detail?: string) => {
+      if (usePasswordStore.getState().error) {
+        toast({ title, description: "操作已完成，但列表刷新失败，请点击列表中的「重试」" });
+      } else {
+        toast({ title, description: detail });
+      }
+    },
+    [toast],
+  );
+
   const handleCreate = useCallback(
-    async (input: CreatePasswordInput) => {
+    async (input: CreatePasswordInput): Promise<boolean> => {
       try {
         await createPassword(input);
         await loadPasswords(activeFilter, debouncedSearch, showPrivate);
         await loadGroups();
-        toast({ title: "添加成功" });
-      } catch (e: any) {
-        toast({ title: "添加失败", description: e.message, variant: "destructive" });
+        showResultToast("添加成功");
+        return true;
+      } catch (e) {
+        toast({ title: "添加失败", description: describeError(e), variant: "destructive" });
+        return false; // 保留表单内容，方便直接重试
       }
     },
-    [createPassword, loadPasswords, loadGroups, activeFilter, debouncedSearch, showPrivate, toast],
+    [createPassword, loadPasswords, loadGroups, activeFilter, debouncedSearch, showPrivate, showResultToast],
   );
 
   const handleUpdate = useCallback(
-    async (input: CreatePasswordInput) => {
-      if (!editEntry) return;
+    async (input: CreatePasswordInput): Promise<boolean> => {
+      if (!editEntry) return false;
       try {
         await updatePassword(editEntry.id, input);
         await loadPasswords(activeFilter, debouncedSearch, showPrivate);
         await loadGroups();
         await refreshSelected(editEntry.id);
-        toast({ title: "更新成功" });
-      } catch (e: any) {
-        toast({ title: "更新失败", description: e.message, variant: "destructive" });
+        showResultToast("更新成功");
+        setEditEntry(null);
+        return true;
+      } catch (e) {
+        toast({ title: "更新失败", description: describeError(e), variant: "destructive" });
+        return false;
       }
-      setEditEntry(null);
     },
-    [editEntry, updatePassword, loadPasswords, loadGroups, refreshSelected, activeFilter, debouncedSearch, showPrivate, toast],
+    [
+      editEntry,
+      updatePassword,
+      loadPasswords,
+      loadGroups,
+      refreshSelected,
+      activeFilter,
+      debouncedSearch,
+      showPrivate,
+      showResultToast,
+    ],
   );
 
-  const handleDelete = useCallback((id: number) => {
-    setDeleteId(id);
+  const handleDelete = useCallback((entry: PasswordEntry) => {
+    setOpenSwipeId(null);
+    setDeleteTarget(entry);
   }, []);
 
   const confirmDelete = useCallback(async () => {
-    if (deleteId === null) return;
+    if (!deleteTarget) return;
     try {
-      await deletePassword(deleteId);
+      await deletePassword(deleteTarget.id);
       await loadPasswords(activeFilter, debouncedSearch, showPrivate);
       await loadGroups();
-      toast({ title: "已删除" });
-    } catch (e: any) {
-      toast({ title: "删除失败", description: e.message, variant: "destructive" });
+      if (isCompactLayout && mobileView === "detail") hideDetail();
+      showResultToast("已删除", `「${deleteTarget.app_name}」已移除`);
+    } catch (e) {
+      toast({ title: "删除失败", description: describeError(e), variant: "destructive" });
     }
-    setDeleteId(null);
-  }, [deleteId, deletePassword, loadPasswords, loadGroups, activeFilter, debouncedSearch, showPrivate, toast]);
+    setDeleteTarget(null);
+  }, [
+    deleteTarget,
+    deletePassword,
+    loadPasswords,
+    loadGroups,
+    activeFilter,
+    debouncedSearch,
+    showPrivate,
+    isCompactLayout,
+    mobileView,
+    hideDetail,
+    showResultToast,
+  ]);
 
   const handleExport = useCallback(async () => {
     try {
@@ -249,8 +297,8 @@ export default function VaultPage() {
       a.click();
       URL.revokeObjectURL(url);
       toast({ title: "导出成功", description: `已保存为: ${filename}\n文件已下载到您的默认下载目录` });
-    } catch (e: any) {
-      toast({ title: "导出失败", description: e.message, variant: "destructive" });
+    } catch (e) {
+      toast({ title: "导出失败", description: describeError(e), variant: "destructive" });
     }
   }, [toast]);
 
@@ -265,8 +313,8 @@ export default function VaultPage() {
         const text = await file.text();
         const data = JSON.parse(text);
         setImportData(data);
-      } catch (e: any) {
-        toast({ title: "导入失败", description: e.message, variant: "destructive" });
+      } catch (e) {
+        toast({ title: "导入失败", description: describeError(e), variant: "destructive" });
       }
     };
     input.click();
@@ -275,11 +323,16 @@ export default function VaultPage() {
   const handleImportConfirm = useCallback(
     async (password: string) => {
       if (!importData) return;
-      const result = await backupApi.import(importData, password);
-      await loadPasswords(activeFilter, debouncedSearch, showPrivate);
-      await loadGroups();
-      toast({ title: "导入完成", description: `导入 ${result.imported} 条，跳过 ${result.skipped} 条` });
-      setImportData(null);
+      try {
+        const result = await backupApi.import(importData, password);
+        await loadPasswords(activeFilter, debouncedSearch, showPrivate);
+        await loadGroups();
+        toast({ title: "导入完成", description: `导入 ${result.imported} 条，跳过 ${result.skipped} 条` });
+        setImportData(null);
+      } catch (e) {
+        toast({ title: "导入失败", description: describeError(e), variant: "destructive" });
+        throw e; // 让弹窗内也展示错误，保留输入便于重试
+      }
     },
     [importData, loadPasswords, loadGroups, activeFilter, debouncedSearch, showPrivate, toast],
   );
@@ -330,19 +383,61 @@ export default function VaultPage() {
     overscan: 5,
   });
 
-  const isCompactLayout = isMobile || isTablet;
+  /** 列表空态：加载失败 / 无搜索结果 / 无记录，各自给出明确出路 */
+  const renderEmptyState = () => {
+    if (error) {
+      return (
+        <div className="flex flex-col items-center justify-center px-8 py-20 text-center">
+          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-destructive/10">
+            <RefreshCw className="h-5 w-5 text-destructive" />
+          </div>
+          <p className="text-sm font-medium">列表加载失败</p>
+          <p className="mt-1 max-w-[280px] break-words text-xs leading-relaxed text-muted-foreground">{error}</p>
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-4 h-10 gap-1.5 rounded-lg px-4"
+            onClick={() => loadPasswords(activeFilter, debouncedSearch, showPrivate)}
+          >
+            <RefreshCw className="h-3.5 w-3.5" /> 重试
+          </Button>
+        </div>
+      );
+    }
+    if (searchKeyword.trim()) {
+      return (
+        <div className="flex flex-col items-center justify-center px-8 py-20 text-center">
+          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-muted">
+            <Search className="h-5 w-5 text-muted-foreground/50" />
+          </div>
+          <p className="text-sm text-muted-foreground">没有找到「{searchKeyword.trim()}」相关的密码</p>
+          <Button variant="outline" size="sm" className="mt-4 h-10 rounded-lg px-4" onClick={() => setSearch("")}>
+            清除搜索
+          </Button>
+        </div>
+      );
+    }
+    return (
+      <div className="flex flex-col items-center justify-center px-8 py-20 text-center">
+        <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-muted">
+          <KeyRound className="h-5 w-5 text-muted-foreground/50" />
+        </div>
+        <p className="text-sm text-muted-foreground">暂无密码记录</p>
+        <p className="mt-1 text-xs text-muted-foreground/60">点击「+」创建第一条密码</p>
+      </div>
+    );
+  };
 
   return (
     <div className="flex h-screen flex-col bg-card">
-      {/* 标题栏拖拽区域 */}
-      <div
-        className={cn(
-          "w-full shrink-0 border-b border-border/60",
-          isCompactLayout ? "h-[max(28px,env(safe-area-inset-top,28px))]" : "h-7",
-        )}
-        data-tauri-drag-region
-        onMouseDown={() => getCurrentWindow().startDragging()}
-      />
+      {/* 标题栏拖拽区域：仅桌面端需要，移动端改为把安全区并入顶部栏，避免顶部过高 */}
+      {!isCompactLayout && (
+        <div
+          className="h-7 w-full shrink-0 border-b border-border/60"
+          data-tauri-drag-region
+          onMouseDown={() => getCurrentWindow().startDragging()}
+        />
+      )}
       {/* 私密模式提示条 */}
       {showPrivate && (
         <div className="flex items-center justify-center gap-2 bg-amber-500/10 px-4 py-1.5 text-xs font-medium text-amber-600 dark:text-amber-400">
@@ -360,31 +455,112 @@ export default function VaultPage() {
       {isCompactLayout ? (
         /* ===== 移动端 / 平板端布局 ===== */
         <>
-          {/* 顶部栏 */}
-          <header className="flex shrink-0 items-center gap-3 border-b border-border/60 px-4 py-3 pb-[calc(12px+env(safe-area-inset-bottom,0px))]">
-            {mobileView === "list" ? (
-              <>
-                <Button size="icon" variant="ghost" className="h-10 w-10 shrink-0" onClick={openSidebar}>
-                  <Menu className="h-5 w-5" />
-                </Button>
-                <h1 className="flex-1 truncate text-lg font-bold">{getListTitle()}</h1>
-                <Button size="icon" variant="ghost" className="h-10 w-10 shrink-0" onClick={openCreate}>
-                  <Plus className="h-5 w-5" />
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button size="icon" variant="ghost" className="h-10 w-10 shrink-0" onClick={hideDetail}>
-                  <ArrowLeft className="h-5 w-5" />
-                </Button>
-                <div className="flex-1 truncate font-bold">{selected?.app_name}</div>
-                {selected && (
-                  <Button size="icon" variant="ghost" className="h-10 w-10 shrink-0" onClick={() => openEdit(selected)}>
-                    <Pencil className="h-4 w-4" />
+          {/* 顶部栏：列表 / 搜索 / 详情三态共用 56px 内容高度，图标与文字严格垂直居中 */}
+          <header className="shrink-0 border-b border-border/60 bg-card pt-[env(safe-area-inset-top,0px)]">
+            <div className="flex h-14 items-center gap-1 px-2">
+              {mobileView === "list" ? (
+                searchOpen ? (
+                  <>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="h-10 w-10 shrink-0"
+                      aria-label="退出搜索"
+                      onClick={() => {
+                        setSearchOpen(false);
+                        setSearch("");
+                        setOpenSwipeId(null);
+                      }}
+                    >
+                      <ArrowLeft className="h-5 w-5" />
+                    </Button>
+                    <SearchBar
+                      className="min-w-0 flex-1"
+                      value={searchKeyword}
+                      onChange={setSearch}
+                      autoFocus
+                      pending={isPendingSearch}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          setSearchOpen(false);
+                          setSearch("");
+                          e.currentTarget.blur();
+                        }
+                      }}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="h-10 w-10 shrink-0"
+                      aria-label="打开分组菜单"
+                      onClick={openSidebar}
+                    >
+                      <Menu className="h-5 w-5" />
+                    </Button>
+                    <h1 className="min-w-0 flex-1 truncate px-1 text-base font-semibold">{getListTitle()}</h1>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="h-10 w-10 shrink-0"
+                      aria-label="搜索密码"
+                      onClick={() => {
+                        setSearchOpen(true);
+                        setOpenSwipeId(null);
+                      }}
+                    >
+                      <Search className="h-5 w-5" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="h-10 w-10 shrink-0"
+                      aria-label="添加密码"
+                      onClick={openCreate}
+                    >
+                      <Plus className="h-5 w-5" />
+                    </Button>
+                  </>
+                )
+              ) : (
+                <>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-10 w-10 shrink-0"
+                    aria-label="返回列表"
+                    onClick={hideDetail}
+                  >
+                    <ArrowLeft className="h-5 w-5" />
                   </Button>
-                )}
-              </>
-            )}
+                  <div className="min-w-0 flex-1 truncate px-1 font-semibold">{selected?.app_name}</div>
+                  {selected && (
+                    <>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="h-10 w-10 shrink-0"
+                        aria-label="编辑"
+                        onClick={() => openEdit(selected)}
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="h-10 w-10 shrink-0 text-destructive"
+                        aria-label="删除"
+                        onClick={() => handleDelete(selected)}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
           </header>
 
           {/* 内容区域：列表与详情通过 CSS transform 切换 */}
@@ -392,24 +568,26 @@ export default function VaultPage() {
             {/* 列表层 */}
             <div
               className={cn(
-                "absolute inset-0 transition-all duration-300 ease-ios",
-                mobileView === "detail" ? "-translate-x-1/3 opacity-0 pointer-events-none" : "translate-x-0 opacity-100",
+                "ease-ios absolute inset-0 transition-all duration-300",
+                mobileView === "detail"
+                  ? "pointer-events-none -translate-x-1/3 opacity-0"
+                  : "translate-x-0 opacity-100",
               )}
             >
-              <div ref={listParentRef} className="h-full overflow-y-auto scrollbar-thin">
+              <div
+                ref={listParentRef}
+                className="scrollbar-thin h-full overflow-y-auto"
+                onScroll={() => {
+                  if (openSwipeId !== null) setOpenSwipeId(null);
+                }}
+              >
                 {loading ? (
                   <div className="flex flex-col items-center justify-center py-16">
                     <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
                     <p className="mt-3 text-xs text-muted-foreground">加载中</p>
                   </div>
                 ) : passwords.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-16 text-center">
-                    <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-muted">
-                      <KeyRound className="h-5 w-5 text-muted-foreground/50" />
-                    </div>
-                    <p className="text-sm text-muted-foreground">暂无密码记录</p>
-                    <p className="mt-1 text-xs text-muted-foreground/60">点击右上角「+」创建</p>
-                  </div>
+                  renderEmptyState()
                 ) : (
                   <div style={{ height: `${virtualizer.getTotalSize()}px`, width: "100%", position: "relative" }}>
                     {virtualizer.getVirtualItems().map((virtualRow) => {
@@ -426,11 +604,17 @@ export default function VaultPage() {
                             transform: `translateY(${virtualRow.start}px)`,
                           }}
                         >
-                          <PasswordCard
-                            entry={pw}
-                            selected={selected?.id === pw.id}
-                            onClick={() => handleSelectPassword(pw)}
-                          />
+                          <SwipeableRow
+                            open={openSwipeId === pw.id}
+                            onOpenChange={(open) => setOpenSwipeId(open ? pw.id : null)}
+                            onDelete={() => handleDelete(pw)}
+                          >
+                            <PasswordCard
+                              entry={pw}
+                              selected={selected?.id === pw.id}
+                              onClick={() => handleSelectPassword(pw)}
+                            />
+                          </SwipeableRow>
                         </div>
                       );
                     })}
@@ -442,7 +626,7 @@ export default function VaultPage() {
             {/* 详情层 */}
             <div
               className={cn(
-                "absolute inset-0 bg-background transition-all duration-300 ease-ios",
+                "ease-ios absolute inset-0 bg-background transition-all duration-300",
                 mobileView === "detail" ? "translate-x-0" : "translate-x-full",
               )}
               {...(mobileView === "detail" ? swipeBackGesture.handlers : {})}
@@ -483,7 +667,7 @@ export default function VaultPage() {
               <img src="/icon.svg" alt="KeyVault" className="h-8 w-8 rounded-sm" />
               <span className="text-lg font-bold tracking-tight">KeyVault</span>
             </div>
-            <div className="flex w-80 lg:w-[340px] items-center justify-between border-r border-border/60 px-4 py-3">
+            <div className="flex w-80 items-center justify-between border-r border-border/60 px-4 py-3 lg:w-[340px]">
               <h1 className="text-base font-bold">{getListTitle()}</h1>
               <Button
                 size="sm"
@@ -513,14 +697,19 @@ export default function VaultPage() {
                     </div>
                   </div>
                   <div className="flex shrink-0 gap-2">
-                    <Button variant="outline" size="sm" className="h-8 gap-1.5 rounded-lg text-xs" onClick={() => openEdit(selected)}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-8 gap-1.5 rounded-lg text-xs"
+                      onClick={() => openEdit(selected)}
+                    >
                       <Pencil className="h-3 w-3" /> 编辑
                     </Button>
                     <Button
                       variant="outline"
                       size="sm"
                       className="h-8 gap-1.5 rounded-lg border-destructive/30 text-xs text-destructive hover:bg-destructive hover:text-white"
-                      onClick={() => handleDelete(selected.id)}
+                      onClick={() => handleDelete(selected)}
                     >
                       <Trash2 className="h-3 w-3" /> 删除
                     </Button>
@@ -543,7 +732,7 @@ export default function VaultPage() {
             />
 
             {/* 中间列表 */}
-            <div className="flex w-80 lg:w-[340px] flex-col border-r border-border/60 bg-card">
+            <div className="flex w-80 flex-col border-r border-border/60 bg-card lg:w-[340px]">
               <div ref={listParentRef} className="scrollbar-thin flex-1 overflow-y-auto">
                 {loading ? (
                   <div className="flex flex-col items-center justify-center py-16">
@@ -551,13 +740,7 @@ export default function VaultPage() {
                     <p className="mt-3 text-xs text-muted-foreground">加载中</p>
                   </div>
                 ) : passwords.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-16 text-center">
-                    <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-muted">
-                      <KeyRound className="h-5 w-5 text-muted-foreground/50" />
-                    </div>
-                    <p className="text-sm text-muted-foreground">暂无密码记录</p>
-                    <p className="mt-1 text-xs text-muted-foreground/60">点击上方「添加」按钮创建</p>
-                  </div>
+                  renderEmptyState()
                 ) : (
                   <div style={{ height: `${virtualizer.getTotalSize()}px`, width: "100%", position: "relative" }}>
                     {virtualizer.getVirtualItems().map((virtualRow) => {
@@ -616,46 +799,52 @@ export default function VaultPage() {
         defaultGroupId={typeof activeFilter === "number" ? activeFilter : null}
       />
 
-      {/* 删除确认：移动端 Bottom Sheet，桌面端 Dialog */}
+      {/* 删除二次确认：移动端 Bottom Sheet，桌面端 Dialog */}
       {isCompactLayout ? (
-        <Sheet open={deleteId !== null} onOpenChange={(v) => !v && setDeleteId(null)}>
-          <SheetContent side="bottom" className="rounded-t-2xl pb-[calc(24px+env(safe-area-inset-bottom,0px))]">
-            <SheetHeader>
+        <Sheet open={deleteTarget !== null} onOpenChange={(v) => !v && setDeleteTarget(null)}>
+          <SheetContent
+            side="bottom"
+            className="rounded-t-2xl px-5 pb-[calc(24px+env(safe-area-inset-bottom,0px))] pt-6"
+          >
+            <SheetHeader className="text-left">
+              <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-xl bg-destructive/10">
+                <Trash2 className="h-5 w-5 text-destructive" />
+              </div>
               <SheetTitle>确认删除</SheetTitle>
-              <SheetDescription>
-                {(() => {
-                  const entry = passwords.find((p) => p.id === deleteId);
-                  if (entry) {
-                    return `确定要删除「${entry.app_name}」(${entry.username}) 吗？此操作不可恢复。`;
-                  }
-                  return "删除后无法恢复，确定要删除该条密码记录吗？";
-                })()}
+              <SheetDescription className="leading-relaxed">
+                {deleteTarget
+                  ? `确定要删除「${deleteTarget.app_name}」（${deleteTarget.username || "无账号"}）吗？此操作不可恢复。`
+                  : "删除后无法恢复，确定要删除该条密码记录吗？"}
               </SheetDescription>
             </SheetHeader>
-            <div className="mt-4 flex gap-3">
-              <Button variant="outline" className="flex-1 h-11" onClick={() => setDeleteId(null)}>取消</Button>
-              <Button variant="destructive" className="flex-1 h-11" onClick={confirmDelete}>删除</Button>
+            <div className="mt-5 flex gap-3">
+              <Button variant="outline" className="h-11 flex-1" onClick={() => setDeleteTarget(null)}>
+                取消
+              </Button>
+              <Button variant="destructive" className="h-11 flex-1" onClick={confirmDelete}>
+                删除
+              </Button>
             </div>
           </SheetContent>
         </Sheet>
       ) : (
-        <Dialog open={deleteId !== null} onOpenChange={(v) => !v && setDeleteId(null)}>
+        <Dialog open={deleteTarget !== null} onOpenChange={(v) => !v && setDeleteTarget(null)}>
           <DialogContent className="rounded-2xl sm:max-w-[380px]">
             <DialogHeader>
               <DialogTitle>确认删除</DialogTitle>
               <DialogDescription>
-                {(() => {
-                  const entry = passwords.find((p) => p.id === deleteId);
-                  if (entry) {
-                    return `确定要删除「${entry.app_name}」(${entry.username}) 吗？此操作不可恢复。`;
-                  }
-                  return "删除后无法恢复，确定要删除该条密码记录吗？";
-                })()}
+                {deleteTarget
+                  ? `确定要删除「${deleteTarget.app_name}」（${deleteTarget.username || "无账号"}）吗？此操作不可恢复。`
+                  : "删除后无法恢复，确定要删除该条密码记录吗？"}
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
-              <Button variant="ghost" onClick={() => setDeleteId(null)}>取消</Button>
-              <Button variant="destructive" onClick={confirmDelete}>删除</Button>
+              <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
+                取消
+              </Button>
+              <Button variant="destructive" onClick={confirmDelete}>
+                删除
+              </Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

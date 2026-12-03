@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from "react";
-import { Plus, KeyRound, Menu, ArrowLeft, Pencil, Trash2 } from "lucide-react";
+import { Plus, KeyRound, Menu, ArrowLeft, Pencil, Trash2, EyeOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -21,7 +21,6 @@ import AppSidebar from "@/components/AppSidebar";
 import PasswordCard from "@/components/PasswordCard";
 import PasswordDetail from "@/components/PasswordDetail";
 import PasswordForm from "@/components/PasswordForm";
-import GroupPasswordDialog from "@/components/GroupPasswordDialog";
 import ImportPasswordDialog from "@/components/ImportPasswordDialog";
 import { cn } from "@/lib/utils";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -50,9 +49,9 @@ function getColorByName(name: string) {
 /** 密码库主页面 - 三栏布局（响应式） */
 export default function VaultPage() {
   const { toast } = useToast();
-  const { activeFilter, showPrivate, groups, loadGroups, togglePrivate, isGroupUnlocked, unlockGroup } =
+  const { activeFilter, showPrivate, groups, loadGroups, togglePrivate } =
     useGroupStore();
-  const { togglePrivateHotkey, loadSettings } = useSettingsStore();
+  const { togglePrivateHotkey, autoLockTimeout, loadSettings } = useSettingsStore();
   const {
     passwords,
     selected,
@@ -75,11 +74,6 @@ export default function VaultPage() {
   const [editEntry, setEditEntry] = useState<PasswordEntry | null>(null);
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [importData, setImportData] = useState<unknown>(null);
-  const [verifyForPassword, setVerifyForPassword] = useState<{
-    groupId: number;
-    groupName: string;
-    entry: PasswordEntry;
-  } | null>(null);
 
   const getListTitle = () => {
     if (activeFilter === "all") return "全部密码";
@@ -125,14 +119,32 @@ export default function VaultPage() {
   }, [lock, togglePrivate, togglePrivateHotkey]);
 
   useEffect(() => {
+    let lockTimer: ReturnType<typeof setTimeout> | null = null;
+
     const handleVisibilityChange = () => {
       if (document.visibilityState === "hidden") {
-        lock();
+        // autoLockTimeout: 0=立即锁定, -1=不自动锁定, >0=延迟N秒锁定
+        if (autoLockTimeout === -1) return;
+        if (autoLockTimeout === 0) {
+          lock();
+        } else {
+          lockTimer = setTimeout(() => lock(), autoLockTimeout * 1000);
+        }
+      } else {
+        // 切回时取消未执行的锁定
+        if (lockTimer) {
+          clearTimeout(lockTimer);
+          lockTimer = null;
+        }
       }
     };
+
     document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
-  }, [lock]);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      if (lockTimer) clearTimeout(lockTimer);
+    };
+  }, [lock, autoLockTimeout]);
 
   useEffect(() => {
     loadPasswords(activeFilter, debouncedSearch, showPrivate);
@@ -276,33 +288,12 @@ export default function VaultPage() {
 
   const handleSelectPassword = useCallback(
     (pw: PasswordEntry) => {
-      if (pw.group_id) {
-        const group = groups.find((g) => g.id === pw.group_id);
-        if (group?.has_group_password && !isGroupUnlocked(pw.group_id)) {
-          setVerifyForPassword({ groupId: pw.group_id, groupName: group.name, entry: pw });
-          return;
-        }
-      }
       selectPassword(pw);
       if (isMobile) {
         openDetail();
       }
     },
-    [selectPassword, isMobile, openDetail, groups, isGroupUnlocked],
-  );
-
-  const handlePasswordVerified = useCallback(
-    (groupId: number) => {
-      unlockGroup(groupId);
-      if (verifyForPassword) {
-        selectPassword(verifyForPassword.entry);
-        if (isMobile) {
-          openDetail();
-        }
-      }
-      setVerifyForPassword(null);
-    },
-    [unlockGroup, verifyForPassword, selectPassword, isMobile, openDetail],
+    [selectPassword, isMobile, openDetail],
   );
 
   const handleSidebarFilterChange = useCallback(() => {
@@ -319,6 +310,19 @@ export default function VaultPage() {
         data-tauri-drag-region
         onMouseDown={() => getCurrentWindow().startDragging()}
       />
+      {/* 私密模式提示条 */}
+      {showPrivate && (
+        <div className="flex items-center justify-center gap-2 bg-amber-500/10 px-4 py-1.5 text-xs font-medium text-amber-600 dark:text-amber-400">
+          <EyeOff className="h-3.5 w-3.5" />
+          <span>私密模式已开启 — 正在显示私密分组内容</span>
+          <button
+            onClick={togglePrivate}
+            className="ml-2 rounded px-1.5 py-0.5 text-[10px] font-semibold hover:bg-amber-500/20"
+          >
+            关闭 ({togglePrivateHotkey})
+          </button>
+        </div>
+      )}
       {/* 统一顶部栏 */}
       <div className="flex shrink-0 items-center border-b border-border/60">
         {/* 侧边栏区域标题 */}
@@ -507,7 +511,15 @@ export default function VaultPage() {
         <DialogContent className="rounded-2xl sm:max-w-[380px]">
           <DialogHeader>
             <DialogTitle>确认删除</DialogTitle>
-            <DialogDescription>删除后无法恢复，确定要删除该条密码记录吗？</DialogDescription>
+            <DialogDescription>
+              {(() => {
+                const entry = passwords.find((p) => p.id === deleteId);
+                if (entry) {
+                  return `确定要删除「${entry.app_name}」(${entry.username}) 吗？此操作不可恢复。`;
+                }
+                return "删除后无法恢复，确定要删除该条密码记录吗？";
+              })()}
+            </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setDeleteId(null)}>
@@ -519,14 +531,6 @@ export default function VaultPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      <GroupPasswordDialog
-        open={!!verifyForPassword}
-        groupId={verifyForPassword?.groupId ?? null}
-        groupName={verifyForPassword?.groupName ?? ""}
-        onClose={() => setVerifyForPassword(null)}
-        onSuccess={handlePasswordVerified}
-      />
 
       <ImportPasswordDialog open={!!importData} onClose={() => setImportData(null)} onConfirm={handleImportConfirm} />
     </div>

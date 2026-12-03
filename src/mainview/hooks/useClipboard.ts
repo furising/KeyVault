@@ -2,9 +2,9 @@ import { useState, useCallback, useRef } from "react";
 
 /**
  * 复制到剪贴板 Hook
- * 支持复制后自动清除（默认 30 秒）
+ * 支持复制后自动清除（默认 15 秒）
  */
-export function useClipboard(timeout = 3000) {
+export function useClipboard(timeout = 15000) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 

@@ -3,7 +3,6 @@
  */
 import { create } from "zustand";
 import { authApi } from "@/lib/api";
-import { useGroupStore } from "@/stores/groupStore";
 
 interface AuthState {
   /** 是否已检查状态 */
@@ -83,7 +82,6 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   lock: () => {
-    useGroupStore.getState().lockAllGroups();
     set({ unlocked: false });
   },
 }));

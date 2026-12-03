@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useGroupStore } from "@/stores/groupStore";
-import { groupApi } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import {
   Group,
@@ -29,7 +28,6 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import GroupForm from "./GroupForm";
-import GroupPasswordDialog from "./GroupPasswordDialog";
 import ThemeToggle from "./ThemeToggle";
 import HotkeySettings from "./HotkeySettings";
 import ChangeMasterPasswordDialog from "./ChangeMasterPasswordDialog";
@@ -69,85 +67,27 @@ export default function AppSidebar({
     deleteGroup,
     renameUngrouped,
     togglePrivate,
-    unlockGroup,
-    isGroupUnlocked,
   } = useGroupStore();
   const [createType, setCreateType] = useState<"normal" | "private" | null>(null);
-  const [editGroup, setEditGroup] = useState<{ id: number; name: string; groupPassword?: string } | null>(null);
+  const [editGroup, setEditGroup] = useState<{ id: number; name: string } | null>(null);
   const [editUngrouped, setEditUngrouped] = useState(false);
   const [showHotkeySettings, setShowHotkeySettings] = useState(false);
   const [showChangePassword, setShowChangePassword] = useState(false);
-  const [verifyGroup, setVerifyGroup] = useState<{
-    id: number;
-    name: string;
-    action: "enter" | "edit" | "delete";
-  } | null>(null);
   const { togglePrivateHotkey } = useSettingsStore();
 
   const visibleGroups = showPrivate ? groups : groups.filter((g) => !g.is_private);
 
-  const requireGroupPassword = (groupId: number, action: "enter" | "edit" | "delete"): boolean => {
-    const group = groups.find((g) => g.id === groupId);
-    if (group?.has_group_password && !isGroupUnlocked(groupId)) {
-      setVerifyGroup({ id: groupId, name: group.name, action });
-      return true;
-    }
-    return false;
-  };
-
-  const commitFilter = (filter: "all" | "ungrouped" | number) => {
+  const handleSetFilter = (filter: "all" | "ungrouped" | number) => {
     setFilter(filter);
     onFilterChange?.();
   };
 
-  const handleSetFilter = (filter: "all" | "ungrouped" | number) => {
-    if (typeof filter === "number" && requireGroupPassword(filter, "enter")) {
-      return;
-    }
-    commitFilter(filter);
-  };
-
-  const handleEditGroup = async (g: { id: number; name: string }) => {
-    const group = groups.find((gr) => gr.id === g.id);
-    if (group?.has_group_password && !isGroupUnlocked(g.id)) {
-      setVerifyGroup({ id: g.id, name: g.name, action: "edit" });
-      return;
-    }
-    try {
-      const { group_password } = await groupApi.getPassword(g.id);
-      setEditGroup({ ...g, groupPassword: group_password || "" });
-    } catch {
-      setEditGroup({ ...g, groupPassword: "" });
-    }
+  const handleEditGroup = (g: { id: number; name: string }) => {
+    setEditGroup({ id: g.id, name: g.name });
   };
 
   const handleDeleteGroup = (id: number) => {
-    const group = groups.find((g) => g.id === id);
-    if (group?.has_group_password) {
-      setVerifyGroup({ id, name: group.name, action: "delete" });
-      return;
-    }
     deleteGroup(id);
-  };
-
-  const handleGroupVerified = async (groupId: number) => {
-    unlockGroup(groupId);
-    const action = verifyGroup?.action;
-    const group = groups.find((g) => g.id === groupId);
-    setVerifyGroup(null);
-
-    if (action === "enter") {
-      commitFilter(groupId);
-    } else if (action === "edit" && group) {
-      try {
-        const { group_password } = await groupApi.getPassword(group.id);
-        setEditGroup({ id: group.id, name: group.name, groupPassword: group_password || "" });
-      } catch {
-        setEditGroup({ id: group.id, name: group.name, groupPassword: "" });
-      }
-    } else if (action === "delete") {
-      deleteGroup(groupId);
-    }
   };
 
   // 根据分组名返回对应图标
@@ -220,7 +160,6 @@ export default function AppSidebar({
             label={g.name}
             count={counts[g.id] || 0}
             isPrivate={!!g.is_private}
-            hasPassword={!!g.has_group_password}
             onClick={() => handleSetFilter(g.id)}
             onEdit={() => handleEditGroup({ id: g.id, name: g.name })}
             onDelete={() => handleDeleteGroup(g.id)}
@@ -289,7 +228,7 @@ export default function AppSidebar({
       <GroupForm
         open={createType !== null}
         onClose={() => setCreateType(null)}
-        onSubmit={(name, isPrivate, groupPassword) => createGroup(name, isPrivate, groupPassword || undefined)}
+        onSubmit={(name, isPrivate) => createGroup(name, isPrivate)}
         initialPrivate={createType === "private"}
         hidePrivateToggle
         title={createType === "private" ? "新建私密分组" : "新建分组"}
@@ -298,17 +237,12 @@ export default function AppSidebar({
         <GroupForm
           open={true}
           onClose={() => setEditGroup(null)}
-          onSubmit={async (name, isPrivate, groupPassword) => {
-            await updateGroup(editGroup.id, {
-              name,
-              is_private: isPrivate,
-              group_password: groupPassword === undefined ? undefined : groupPassword || null,
-            });
+          onSubmit={async (name, isPrivate) => {
+            await updateGroup(editGroup.id, { name, is_private: isPrivate });
             setEditGroup(null);
           }}
           initialName={editGroup.name}
           initialPrivate={!!groups.find((g) => g.id === editGroup.id)?.is_private}
-          initialGroupPassword={editGroup.groupPassword || ""}
           title="编辑分组"
         />
       )}
@@ -321,18 +255,10 @@ export default function AppSidebar({
         }}
         initialName={ungroupedName}
         hidePrivateToggle
-        hidePasswordField
         title="编辑分组名称"
       />
       <HotkeySettings open={showHotkeySettings} onClose={() => setShowHotkeySettings(false)} />
       <ChangeMasterPasswordDialog open={showChangePassword} onClose={() => setShowChangePassword(false)} />
-      <GroupPasswordDialog
-        open={!!verifyGroup}
-        groupId={verifyGroup?.id ?? null}
-        groupName={verifyGroup?.name ?? ""}
-        onClose={() => setVerifyGroup(null)}
-        onSuccess={handleGroupVerified}
-      />
     </div>
   );
 }
@@ -382,7 +308,6 @@ function GroupNavItem({
   label,
   count,
   isPrivate,
-  hasPassword,
   onClick,
   onEdit,
   onDelete,
@@ -392,7 +317,6 @@ function GroupNavItem({
   label: string;
   count: number;
   isPrivate?: boolean;
-  hasPassword?: boolean;
   onClick: () => void;
   onEdit: () => void;
   onDelete?: () => void;
@@ -411,7 +335,6 @@ function GroupNavItem({
       >
         {icon}
         <span className="flex-1 truncate text-left">{label}</span>
-        {hasPassword && <Lock className="h-3 w-3 text-muted-foreground/60" />}
         <span
           className={cn(
             "min-w-[20px] rounded-full bg-muted px-1.5 py-0.5 text-center text-[11px] tabular-nums",

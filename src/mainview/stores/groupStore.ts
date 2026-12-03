@@ -23,8 +23,6 @@ interface GroupState {
   /** 未分组的自定义名称 */
   ungroupedName: string;
   loading: boolean;
-  /** 已验证密码的分组ID集合（仅当前会话有效，切换即失效） */
-  unlockedGroups: Set<number>;
   /** 加载分组列表 */
   loadGroups: () => Promise<void>;
   /** 设置筛选条件 */
@@ -32,23 +30,15 @@ interface GroupState {
   /** 切换私密分组的显示/隐藏 */
   togglePrivate: () => void;
   /** 创建分组 */
-  createGroup: (name: string, isPrivate?: boolean, groupPassword?: string) => Promise<void>;
+  createGroup: (name: string, isPrivate?: boolean) => Promise<void>;
   /** 更新分组 */
-  updateGroup: (id: number, data: { name?: string; is_private?: boolean; group_password?: string | null }) => Promise<void>;
+  updateGroup: (id: number, data: { name?: string; is_private?: boolean }) => Promise<void>;
   /** 删除分组 */
   deleteGroup: (id: number) => Promise<void>;
   /** 重命名"未分组" */
   renameUngrouped: (name: string) => Promise<void>;
   /** 删除所有未分组密码 */
   deleteUngrouped: () => Promise<number>;
-  /** 临时解锁分组（仅用于当前操作） */
-  unlockGroup: (id: number) => void;
-  /** 检查分组是否已解锁 */
-  isGroupUnlocked: (id: number) => boolean;
-  /** 锁定指定分组 */
-  lockGroup: (id: number) => void;
-  /** 锁定所有分组（清除验证状态） */
-  lockAllGroups: () => void;
 }
 
 export const useGroupStore = create<GroupState>((set, get) => ({
@@ -60,7 +50,6 @@ export const useGroupStore = create<GroupState>((set, get) => ({
   showPrivate: false,
   ungroupedName: DEFAULT_UNGROUPED_NAME,
   loading: false,
-  unlockedGroups: new Set(),
 
   loadGroups: async () => {
     set({ loading: true });
@@ -95,8 +84,8 @@ export const useGroupStore = create<GroupState>((set, get) => ({
     set({ showPrivate: next });
   },
 
-  createGroup: async (name, isPrivate = false, groupPassword?: string) => {
-    await groupApi.create(name, isPrivate, groupPassword);
+  createGroup: async (name, isPrivate = false) => {
+    await groupApi.create(name, isPrivate);
     await get().loadGroups();
   },
 
@@ -123,27 +112,5 @@ export const useGroupStore = create<GroupState>((set, get) => ({
     if (activeFilter === "ungrouped") set({ activeFilter: "all" });
     await get().loadGroups();
     return result;
-  },
-
-  unlockGroup: (id) => {
-    const { unlockedGroups } = get();
-    const next = new Set(unlockedGroups);
-    next.add(id);
-    set({ unlockedGroups: next });
-  },
-
-  isGroupUnlocked: (id) => {
-    return get().unlockedGroups.has(id);
-  },
-
-  lockGroup: (id) => {
-    const { unlockedGroups } = get();
-    const next = new Set(unlockedGroups);
-    next.delete(id);
-    set({ unlockedGroups: next });
-  },
-
-  lockAllGroups: () => {
-    set({ unlockedGroups: new Set() });
   },
 }));

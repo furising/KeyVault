@@ -2,7 +2,7 @@ mod commands;
 mod crypto;
 mod db;
 
-use commands::{auth, backup, groups, passwords, settings};
+use commands::{auth, backup, groups, passwords, settings, totp};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -24,9 +24,6 @@ pub fn run() {
             groups::create_group,
             groups::update_group,
             groups::delete_group,
-            groups::verify_group_password,
-            groups::has_group_password,
-            groups::get_group_password,
             // 密码
             passwords::get_all_passwords,
             passwords::get_password_by_id,
@@ -40,6 +37,9 @@ pub fn run() {
             // 设置
             settings::get_setting,
             settings::set_setting,
+            // TOTP
+            totp::generate_totp,
+            totp::parse_otpauth_uri,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

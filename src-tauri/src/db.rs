@@ -68,6 +68,8 @@ pub fn init_database() -> Result<(), String> {
     let _ = conn.execute("ALTER TABLE groups ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0", []);
     // 迁移：添加 group_password 字段
     let _ = conn.execute("ALTER TABLE groups ADD COLUMN group_password TEXT", []);
+    // 迁移：添加 totp_secret 字段
+    let _ = conn.execute("ALTER TABLE passwords ADD COLUMN totp_secret TEXT", []);
 
     Ok(())
 }

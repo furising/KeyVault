@@ -21,7 +21,6 @@ export interface Group {
   id: number;
   name: string;
   is_private: number;
-  has_group_password: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -36,19 +35,11 @@ export interface GroupsResponse {
 export const groupApi = {
   getAll: (showPrivate = false) =>
     invoke<GroupsResponse>("get_all_groups", { showPrivate }),
-  create: (name: string, isPrivate = false, groupPassword?: string) =>
-    invoke<Group>("create_group", { name, isPrivate, groupPassword: groupPassword || null }),
-  update: (id: number, data: { name?: string; is_private?: boolean; group_password?: string | null }) =>
+  create: (name: string, isPrivate = false) =>
+    invoke<Group>("create_group", { name, isPrivate }),
+  update: (id: number, data: { name?: string; is_private?: boolean }) =>
     invoke<boolean>("update_group", { id, data }),
   delete: (id: number) => invoke<boolean>("delete_group", { id }),
-  getPassword: (id: number) =>
-    invoke<string | null>("get_group_password", { id }).then((gp: string | null) => ({ group_password: gp })),
-  verifyPassword: (id: number, password: string) =>
-    invoke<boolean>("verify_group_password", { id, password }).then((ok: boolean) => {
-      if (!ok) throw new Error("密码错误");
-      return ok;
-    }),
-  hasPassword: (id: number) => invoke<boolean>("has_group_password", { id }),
 };
 
 // ========== 密码 API ==========
@@ -61,6 +52,7 @@ export interface PasswordEntry {
   email: string | null;
   description: string | null;
   group_id: number | null;
+  totp_secret: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -73,6 +65,7 @@ export interface CreatePasswordInput {
   email?: string;
   description?: string;
   group_id?: number | null;
+  totp_secret?: string | null;
 }
 
 export const passwordApi = {
@@ -107,4 +100,16 @@ export const backupApi = {
 export const settingsApi = {
   get: (key: string) => invoke<{ key: string; value: string | null }>("get_setting", { key }),
   set: (key: string, value: string) => invoke<boolean>("set_setting", { key, value }),
+};
+
+// ========== TOTP API ==========
+export interface TotpResult {
+  code: string;
+  remaining: number;
+  period: number;
+}
+
+export const totpApi = {
+  generate: (secretB32: string) => invoke<TotpResult>("generate_totp", { secretB32 }),
+  parseUri: (uri: string) => invoke<string>("parse_otpauth_uri", { uri }),
 };

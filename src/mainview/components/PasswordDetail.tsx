@@ -2,28 +2,15 @@ import { useState, useMemo } from "react";
 import { Eye, EyeOff, User, KeyRound, Globe, Mail, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import CopyButton from "./CopyButton";
+import TotpDisplay from "./TotpDisplay";
 import type { PasswordEntry } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { getPasswordStrength } from "@/lib/passwordStrength";
 
 interface PasswordDetailProps {
   entry: PasswordEntry;
   onEdit: (entry: PasswordEntry) => void;
   onDelete: (id: number) => void;
-}
-
-/** 计算密码强度 */
-function getPasswordStrength(password: string): { score: number; label: string; color: string } {
-  let score = 0;
-  if (password.length >= 8) score += 1;
-  if (password.length >= 12) score += 1;
-  if (/[a-z]/.test(password) && /[A-Z]/.test(password)) score += 1;
-  if (/\d/.test(password)) score += 1;
-  if (/[^a-zA-Z0-9]/.test(password)) score += 1;
-
-  if (score <= 2) return { score: Math.max(score * 20, 15), label: "弱", color: "bg-red-500" };
-  if (score <= 3) return { score: 60, label: "中", color: "bg-yellow-500" };
-  if (score <= 4) return { score: 80, label: "强", color: "bg-green-500" };
-  return { score: 100, label: "强", color: "bg-green-500" };
 }
 
 /** 密码详情面板 - 纯内容区域（标题栏已移至顶部统一栏） */
@@ -98,6 +85,13 @@ export default function PasswordDetail({ entry }: PasswordDetailProps) {
             <FieldRow icon={<FileText className="h-4 w-4" />} label="描述" value={entry.description} isLast={true} />
           )}
         </div>
+
+        {/* TOTP 两步验证 */}
+        {entry.totp_secret && (
+          <div className="mt-5">
+            <TotpDisplay secret={entry.totp_secret} />
+          </div>
+        )}
 
         {/* 密码强度 */}
         <div className="mt-5 rounded-xl border border-border/60 bg-card px-5 py-4">

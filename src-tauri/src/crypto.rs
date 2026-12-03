@@ -5,7 +5,7 @@ use aes_gcm::{
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use once_cell::sync::Lazy;
 use rand::RngCore;
-use ring::pbkdf2;
+use ring::{hkdf, pbkdf2};
 use std::num::NonZeroU32;
 use std::sync::Mutex;
 
@@ -18,39 +18,69 @@ pub struct EncryptResult {
 /// 缓存的加密密钥（32 字节）
 static CACHED_KEY: Lazy<Mutex<Option<Vec<u8>>>> = Lazy::new(|| Mutex::new(None));
 
-/// PBKDF2 迭代次数 - 与原 Electrobun 版本保持一致
+/// PBKDF2 迭代次数
 const PBKDF2_ITERATIONS: u32 = 600_000;
 
-/// 从主密码派生 AES-256 密钥 (使用 ring，底层 BoringSSL C/ASM 实现)
-pub fn derive_key(master_password: &str, salt: &str) -> Vec<u8> {
-    let salt_bytes = BASE64.decode(salt).unwrap_or_default();
-    let mut key = vec![0u8; 32];
+/// HKDF info 常量 — 用于从 master secret 派生不同用途的子密钥
+const VERIFY_INFO: &[u8] = b"keyvault-verify-v1";
+const ENCRYPT_INFO: &[u8] = b"keyvault-encrypt-v1";
+
+/// 从主密码派生 master secret（PBKDF2-SHA256）
+fn derive_master_secret(master_password: &str, salt: &[u8]) -> Vec<u8> {
+    let mut secret = vec![0u8; 32];
     pbkdf2::derive(
         pbkdf2::PBKDF2_HMAC_SHA256,
         NonZeroU32::new(PBKDF2_ITERATIONS).unwrap(),
-        &salt_bytes,
+        salt,
         master_password.as_bytes(),
-        &mut key,
+        &mut secret,
     );
+    secret
+}
+
+/// 使用 HKDF-SHA256 从 master secret 派生子密钥
+fn hkdf_derive(master_secret: &[u8], info: &[u8]) -> Vec<u8> {
+    let salt = hkdf::Salt::new(hkdf::HKDF_SHA256, &[]);
+    let prk = salt.extract(master_secret);
+    let info_slice = [info];
+    let okm = prk.expand(&info_slice, hkdf::HKDF_SHA256).expect("HKDF expand failed");
+    let mut key = vec![0u8; 32];
+    okm.fill(&mut key).expect("HKDF fill failed");
     key
 }
 
-/// 派生密钥并缓存
-pub fn derive_and_cache_key(master_password: &str, salt: &str) -> Vec<u8> {
-    let key = derive_key(master_password, salt);
+/// 派生验证哈希（用于存储和比对）
+pub fn derive_verify_hash(master_password: &str, salt: &str) -> String {
+    let salt_bytes = BASE64.decode(salt).unwrap_or_default();
+    let master_secret = derive_master_secret(master_password, &salt_bytes);
+    let verify_key = hkdf_derive(&master_secret, VERIFY_INFO);
+    BASE64.encode(&verify_key)
+}
+
+/// 派生加密密钥并缓存到内存
+pub fn derive_and_cache_encrypt_key(master_password: &str, salt: &str) -> Vec<u8> {
+    let salt_bytes = BASE64.decode(salt).unwrap_or_default();
+    let master_secret = derive_master_secret(master_password, &salt_bytes);
+    let encrypt_key = hkdf_derive(&master_secret, ENCRYPT_INFO);
     let mut cached = CACHED_KEY.lock().unwrap();
-    *cached = Some(key.clone());
-    key
+    *cached = Some(encrypt_key.clone());
+    encrypt_key
 }
 
-/// 获取缓存的密钥
+/// 仅派生加密密钥（不缓存），用于修改主密码时的旧密钥解密
+pub fn derive_encrypt_key(master_password: &str, salt: &str) -> Vec<u8> {
+    let salt_bytes = BASE64.decode(salt).unwrap_or_default();
+    let master_secret = derive_master_secret(master_password, &salt_bytes);
+    hkdf_derive(&master_secret, ENCRYPT_INFO)
+}
+
+/// 获取缓存的加密密钥
 pub fn get_cached_key() -> Option<Vec<u8>> {
     let cached = CACHED_KEY.lock().unwrap();
     cached.clone()
 }
 
 /// 清除缓存密钥
-#[allow(dead_code)]
 pub fn clear_cached_key() {
     let mut cached = CACHED_KEY.lock().unwrap();
     *cached = None;
@@ -85,19 +115,4 @@ pub fn generate_salt() -> String {
     let mut salt = vec![0u8; 16];
     OsRng.fill_bytes(&mut salt);
     BASE64.encode(&salt)
-}
-
-/// 对密码进行哈希（PBKDF2-SHA256，用于验证）
-#[allow(dead_code)]
-pub fn hash_password(password: &str, salt: &str) -> String {
-    let salt_bytes = BASE64.decode(salt).unwrap_or_default();
-    let mut hash = vec![0u8; 32];
-    pbkdf2::derive(
-        pbkdf2::PBKDF2_HMAC_SHA256,
-        NonZeroU32::new(PBKDF2_ITERATIONS).unwrap(),
-        &salt_bytes,
-        password.as_bytes(),
-        &mut hash,
-    );
-    BASE64.encode(&hash)
 }

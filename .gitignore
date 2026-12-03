@@ -56,5 +56,13 @@ package-lock.json
 *.pfx
 *.pem
 *.key
+*.keystore
+*.jks
 *_base64.txt
 yarn.lock
+
+# Android/iOS build artifacts (distribute via Releases, not git)
+*.apk
+*.aab
+*.ipa
+*.idsig

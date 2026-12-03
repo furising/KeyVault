@@ -39,7 +39,7 @@ export default function PasswordCard({ entry, selected, onClick }: PasswordCardP
     <div
       onClick={onClick}
       className={cn(
-        "group flex cursor-pointer items-center gap-3 border-b border-border/40 px-4 py-3.5 transition-all duration-150",
+        "group flex min-h-[56px] cursor-pointer items-center gap-3 border-b border-border/40 px-4 py-3.5 transition-all duration-150 active:bg-muted/80",
         selected ? "bg-accent dark:bg-accent" : "hover:bg-muted/50",
       )}
     >

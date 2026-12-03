@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { Plus, KeyRound, Menu, ArrowLeft, Pencil, Trash2, EyeOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -9,6 +9,13 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+} from "@/components/ui/sheet";
 import { useToast } from "@/hooks/use-toast";
 import { useGroupStore } from "@/stores/groupStore";
 import { usePasswordStore } from "@/stores/passwordStore";
@@ -16,6 +23,8 @@ import { useAuthStore } from "@/stores/authStore";
 import { useSettingsStore } from "@/stores/settingsStore";
 import { useSearch } from "@/hooks/useSearch";
 import { useResponsive } from "@/hooks/useResponsive";
+import { useSwipeGesture } from "@/hooks/useSwipeGesture";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { backupApi, type CreatePasswordInput, type PasswordEntry } from "@/lib/api";
 import AppSidebar from "@/components/AppSidebar";
 import PasswordCard from "@/components/PasswordCard";
@@ -66,7 +75,7 @@ export default function VaultPage() {
     refreshSelected,
   } = usePasswordStore();
   const { lock } = useAuthStore();
-  const { isMobile, sidebarOpen, showDetail, openSidebar, closeSidebar, openDetail, closeDetail } = useResponsive();
+  const { isMobile, isTablet, sidebarOpen, mobileView, openSidebar, closeSidebar, showDetail, hideDetail } = useResponsive();
 
   const debouncedSearch = useSearch(searchKeyword, 300);
 
@@ -74,6 +83,9 @@ export default function VaultPage() {
   const [editEntry, setEditEntry] = useState<PasswordEntry | null>(null);
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [importData, setImportData] = useState<unknown>(null);
+
+  // 虚拟列表 ref
+  const listParentRef = useRef<HTMLDivElement>(null);
 
   const getListTitle = () => {
     if (activeFilter === "all") return "全部密码";
@@ -96,6 +108,17 @@ export default function VaultPage() {
         e.preventDefault();
         lock();
       }
+      // Escape 关闭详情/抽屉
+      if (e.key === "Escape") {
+        if (isMobile && mobileView === "detail") {
+          hideDetail();
+          return;
+        }
+        if (sidebarOpen) {
+          closeSidebar();
+          return;
+        }
+      }
       const parts = togglePrivateHotkey.split("+").map((s) => s.trim().toLowerCase());
       const key = parts[parts.length - 1];
       const needCtrl = parts.includes("ctrl");
@@ -116,14 +139,13 @@ export default function VaultPage() {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [lock, togglePrivate, togglePrivateHotkey]);
+  }, [lock, togglePrivate, togglePrivateHotkey, isMobile, mobileView, hideDetail, sidebarOpen, closeSidebar]);
 
   useEffect(() => {
     let lockTimer: ReturnType<typeof setTimeout> | null = null;
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === "hidden") {
-        // autoLockTimeout: 0=立即锁定, -1=不自动锁定, >0=延迟N秒锁定
         if (autoLockTimeout === -1) return;
         if (autoLockTimeout === 0) {
           lock();
@@ -131,7 +153,6 @@ export default function VaultPage() {
           lockTimer = setTimeout(() => lock(), autoLockTimeout * 1000);
         }
       } else {
-        // 切回时取消未执行的锁定
         if (lockTimer) {
           clearTimeout(lockTimer);
           lockTimer = null;
@@ -150,7 +171,7 @@ export default function VaultPage() {
     loadPasswords(activeFilter, debouncedSearch, showPrivate);
     selectPassword(null);
     if (isMobile) {
-      closeDetail();
+      hideDetail();
     }
   }, [activeFilter, debouncedSearch, showPrivate, loadPasswords]);
 
@@ -196,17 +217,7 @@ export default function VaultPage() {
       }
       setEditEntry(null);
     },
-    [
-      editEntry,
-      updatePassword,
-      loadPasswords,
-      loadGroups,
-      refreshSelected,
-      activeFilter,
-      debouncedSearch,
-      showPrivate,
-      toast,
-    ],
+    [editEntry, updatePassword, loadPasswords, loadGroups, refreshSelected, activeFilter, debouncedSearch, showPrivate, toast],
   );
 
   const handleDelete = useCallback((id: number) => {
@@ -237,10 +248,7 @@ export default function VaultPage() {
       a.download = filename;
       a.click();
       URL.revokeObjectURL(url);
-      toast({ 
-        title: "导出成功", 
-        description: `已保存为: ${filename}\n文件已下载到您的默认下载目录` 
-      });
+      toast({ title: "导出成功", description: `已保存为: ${filename}\n文件已下载到您的默认下载目录` });
     } catch (e: any) {
       toast({ title: "导出失败", description: e.message, variant: "destructive" });
     }
@@ -289,24 +297,49 @@ export default function VaultPage() {
   const handleSelectPassword = useCallback(
     (pw: PasswordEntry) => {
       selectPassword(pw);
-      if (isMobile) {
-        openDetail();
+      if (isMobile || isTablet) {
+        showDetail();
       }
     },
-    [selectPassword, isMobile, openDetail],
+    [selectPassword, isMobile, isTablet, showDetail],
   );
 
   const handleSidebarFilterChange = useCallback(() => {
-    if (isMobile) {
+    if (isMobile || isTablet) {
       closeSidebar();
     }
-  }, [isMobile, closeSidebar]);
+  }, [isMobile, isTablet, closeSidebar]);
+
+  // 手势：右滑返回
+  const swipeBackGesture = useSwipeGesture("right", {
+    threshold: 80,
+    onSwipe: hideDetail,
+  });
+
+  // 手势：左滑关闭抽屉
+  const swipeCloseDrawerGesture = useSwipeGesture("left", {
+    threshold: 60,
+    onSwipe: closeSidebar,
+  });
+
+  // 虚拟列表
+  const virtualizer = useVirtualizer({
+    count: passwords.length,
+    getScrollElement: () => listParentRef.current,
+    estimateSize: () => 64,
+    overscan: 5,
+  });
+
+  const isCompactLayout = isMobile || isTablet;
 
   return (
     <div className="flex h-screen flex-col bg-card">
       {/* 标题栏拖拽区域 */}
       <div
-        className="h-7 w-full shrink-0 border-b border-border/60"
+        className={cn(
+          "w-full shrink-0 border-b border-border/60",
+          isCompactLayout ? "h-[max(28px,env(safe-area-inset-top,28px))]" : "h-7",
+        )}
         data-tauri-drag-region
         onMouseDown={() => getCurrentWindow().startDragging()}
       />
@@ -323,101 +356,113 @@ export default function VaultPage() {
           </button>
         </div>
       )}
-      {/* 统一顶部栏 */}
-      <div className="flex shrink-0 items-center border-b border-border/60">
-        {/* 侧边栏区域标题 */}
-        <div
-          className={cn("flex items-center gap-2.5 border-r border-border/60 px-5 py-5", isMobile ? "w-auto" : "w-56")}
-        >
-          {isMobile && (
-            <Button size="sm" variant="ghost" className="h-8 w-8 shrink-0 p-0" onClick={openSidebar}>
-              <Menu className="h-5 w-5" />
-            </Button>
-          )}
-          <img src="/icon.svg" alt="KeyVault" className="h-8 w-8 rounded-sm" />
-          <span className="text-lg font-bold tracking-tight">KeyVault</span>
-        </div>
 
-        {/* 中间列表区域标题 */}
-        <div
-          className={cn(
-            "flex items-center justify-between border-r border-border/60 px-4 py-3",
-            isMobile ? "flex-1" : "w-80 lg:w-[340px]",
-            isMobile && showDetail && "hidden",
-          )}
-        >
-          <h1 className="text-base font-bold">{getListTitle()}</h1>
-          <Button
-            size="sm"
-            className="h-8 gap-1.5 rounded-lg bg-foreground px-3 text-xs text-background hover:bg-foreground/90 dark:bg-foreground dark:text-background dark:hover:bg-foreground/80"
-            onClick={openCreate}
-          >
-            <Plus className="h-3.5 w-3.5" /> 添加
-          </Button>
-        </div>
-
-        {/* 右侧详情区域标题 */}
-        <div className={cn("flex flex-1 items-center justify-between px-5 py-3", isMobile && !showDetail && "hidden")}>
-          {isMobile && showDetail && (
-            <Button variant="ghost" size="sm" className="gap-1" onClick={closeDetail}>
-              <ArrowLeft className="h-4 w-4" /> 返回
-            </Button>
-          )}
-          {selected ? (
-            <>
-              <div className="flex min-w-0 items-center gap-3">
-                <div
-                  className={cn(
-                    "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-bold text-white",
-                    getColorByName(selected.app_name),
-                  )}
-                >
-                  {selected.app_name.charAt(0).toUpperCase()}
-                </div>
-                <div className="min-w-0">
-                  <h2 className="truncate text-base font-bold leading-tight">{selected.app_name}</h2>
-                  <p className="text-xs text-muted-foreground">
-                    {groups.find((g) => g.id === selected.group_id)?.name || useGroupStore.getState().ungroupedName}
-                  </p>
-                </div>
-              </div>
-              <div className="flex shrink-0 gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-8 gap-1.5 rounded-lg text-xs"
-                  onClick={() => openEdit(selected)}
-                >
-                  <Pencil className="h-3 w-3" /> 编辑
+      {isCompactLayout ? (
+        /* ===== 移动端 / 平板端布局 ===== */
+        <>
+          {/* 顶部栏 */}
+          <header className="flex shrink-0 items-center gap-3 border-b border-border/60 px-4 py-3 pb-[calc(12px+env(safe-area-inset-bottom,0px))]">
+            {mobileView === "list" ? (
+              <>
+                <Button size="icon" variant="ghost" className="h-10 w-10 shrink-0" onClick={openSidebar}>
+                  <Menu className="h-5 w-5" />
                 </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-8 gap-1.5 rounded-lg border-destructive/30 text-xs text-destructive hover:bg-destructive hover:text-white"
-                  onClick={() => handleDelete(selected.id)}
-                >
-                  <Trash2 className="h-3 w-3" /> 删除
+                <h1 className="flex-1 truncate text-lg font-bold">{getListTitle()}</h1>
+                <Button size="icon" variant="ghost" className="h-10 w-10 shrink-0" onClick={openCreate}>
+                  <Plus className="h-5 w-5" />
                 </Button>
-              </div>
-            </>
-          ) : (
-            <div />
-          )}
-        </div>
-      </div>
+              </>
+            ) : (
+              <>
+                <Button size="icon" variant="ghost" className="h-10 w-10 shrink-0" onClick={hideDetail}>
+                  <ArrowLeft className="h-5 w-5" />
+                </Button>
+                <div className="flex-1 truncate font-bold">{selected?.app_name}</div>
+                {selected && (
+                  <Button size="icon" variant="ghost" className="h-10 w-10 shrink-0" onClick={() => openEdit(selected)}>
+                    <Pencil className="h-4 w-4" />
+                  </Button>
+                )}
+              </>
+            )}
+          </header>
 
-      {/* 主体内容 */}
-      <div className="flex flex-1 overflow-hidden">
-        {/* 侧边栏 */}
-        {isMobile ? (
-          <>
-            {sidebarOpen && <div className="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm" onClick={closeSidebar} />}
+          {/* 内容区域：列表与详情通过 CSS transform 切换 */}
+          <div className="relative flex-1 overflow-hidden">
+            {/* 列表层 */}
             <div
               className={cn(
-                "fixed inset-y-0 left-0 z-50 w-64 transform transition-transform duration-300 ease-in-out",
-                sidebarOpen ? "translate-x-0" : "-translate-x-full",
+                "absolute inset-0 transition-all duration-300 ease-ios",
+                mobileView === "detail" ? "-translate-x-1/3 opacity-0 pointer-events-none" : "translate-x-0 opacity-100",
               )}
             >
+              <div ref={listParentRef} className="h-full overflow-y-auto scrollbar-thin">
+                {loading ? (
+                  <div className="flex flex-col items-center justify-center py-16">
+                    <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+                    <p className="mt-3 text-xs text-muted-foreground">加载中</p>
+                  </div>
+                ) : passwords.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center py-16 text-center">
+                    <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-muted">
+                      <KeyRound className="h-5 w-5 text-muted-foreground/50" />
+                    </div>
+                    <p className="text-sm text-muted-foreground">暂无密码记录</p>
+                    <p className="mt-1 text-xs text-muted-foreground/60">点击右上角「+」创建</p>
+                  </div>
+                ) : (
+                  <div style={{ height: `${virtualizer.getTotalSize()}px`, width: "100%", position: "relative" }}>
+                    {virtualizer.getVirtualItems().map((virtualRow) => {
+                      const pw = passwords[virtualRow.index];
+                      return (
+                        <div
+                          key={pw.id}
+                          style={{
+                            position: "absolute",
+                            top: 0,
+                            left: 0,
+                            width: "100%",
+                            height: `${virtualRow.size}px`,
+                            transform: `translateY(${virtualRow.start}px)`,
+                          }}
+                        >
+                          <PasswordCard
+                            entry={pw}
+                            selected={selected?.id === pw.id}
+                            onClick={() => handleSelectPassword(pw)}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* 详情层 */}
+            <div
+              className={cn(
+                "absolute inset-0 bg-background transition-all duration-300 ease-ios",
+                mobileView === "detail" ? "translate-x-0" : "translate-x-full",
+              )}
+              {...(mobileView === "detail" ? swipeBackGesture.handlers : {})}
+            >
+              {selected ? (
+                <PasswordDetail entry={selected} onEdit={openEdit} onDelete={handleDelete} />
+              ) : (
+                <div className="flex h-full flex-col items-center justify-center">
+                  <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-muted/60">
+                    <KeyRound className="h-7 w-7 text-muted-foreground/30" />
+                  </div>
+                  <p className="text-sm text-muted-foreground">选择一个密码查看详情</p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 侧边栏抽屉 */}
+          <Sheet open={sidebarOpen} onOpenChange={(v) => !v && closeSidebar()}>
+            <SheetContent side="left" className="w-[min(280px,80vw)] p-0" {...swipeCloseDrawerGesture.handlers}>
               <AppSidebar
                 searchValue={searchKeyword}
                 onSearchChange={setSearch}
@@ -426,73 +471,138 @@ export default function VaultPage() {
                 onImport={handleImport}
                 onLock={lock}
               />
+            </SheetContent>
+          </Sheet>
+        </>
+      ) : (
+        /* ===== 桌面端三列布局 ===== */
+        <>
+          {/* 统一顶部栏 */}
+          <div className="flex shrink-0 items-center border-b border-border/60">
+            <div className="flex w-56 items-center gap-2.5 border-r border-border/60 px-5 py-5">
+              <img src="/icon.svg" alt="KeyVault" className="h-8 w-8 rounded-sm" />
+              <span className="text-lg font-bold tracking-tight">KeyVault</span>
             </div>
-          </>
-        ) : (
-          <AppSidebar
-            searchValue={searchKeyword}
-            onSearchChange={setSearch}
-            onExport={handleExport}
-            onImport={handleImport}
-            onLock={lock}
-          />
-        )}
-
-        {/* 中间列表 */}
-        <div
-          className={cn(
-            "flex flex-col border-r border-border/60 bg-card",
-            isMobile ? "w-full" : "w-80 lg:w-[340px]",
-            isMobile && showDetail && "hidden",
-          )}
-        >
-          <div className="scrollbar-thin flex-1 overflow-y-auto">
-            {loading ? (
-              <div className="flex flex-col items-center justify-center py-16">
-                <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-                <p className="mt-3 text-xs text-muted-foreground">加载中</p>
-              </div>
-            ) : passwords.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-16 text-center">
-                <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-muted">
-                  <KeyRound className="h-5 w-5 text-muted-foreground/50" />
-                </div>
-                <p className="text-sm text-muted-foreground">暂无密码记录</p>
-                <p className="mt-1 text-xs text-muted-foreground/60">点击上方「添加」按钮创建</p>
-              </div>
-            ) : (
-              passwords.map((pw) => (
-                <PasswordCard
-                  key={pw.id}
-                  entry={pw}
-                  selected={selected?.id === pw.id}
-                  onClick={() => handleSelectPassword(pw)}
-                />
-              ))
-            )}
+            <div className="flex w-80 lg:w-[340px] items-center justify-between border-r border-border/60 px-4 py-3">
+              <h1 className="text-base font-bold">{getListTitle()}</h1>
+              <Button
+                size="sm"
+                className="h-8 gap-1.5 rounded-lg bg-foreground px-3 text-xs text-background hover:bg-foreground/90 dark:bg-foreground dark:text-background dark:hover:bg-foreground/80"
+                onClick={openCreate}
+              >
+                <Plus className="h-3.5 w-3.5" /> 添加
+              </Button>
+            </div>
+            <div className="flex flex-1 items-center justify-between px-5 py-3">
+              {selected ? (
+                <>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div
+                      className={cn(
+                        "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-bold text-white",
+                        getColorByName(selected.app_name),
+                      )}
+                    >
+                      {selected.app_name.charAt(0).toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                      <h2 className="truncate text-base font-bold leading-tight">{selected.app_name}</h2>
+                      <p className="text-xs text-muted-foreground">
+                        {groups.find((g) => g.id === selected.group_id)?.name || useGroupStore.getState().ungroupedName}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 gap-2">
+                    <Button variant="outline" size="sm" className="h-8 gap-1.5 rounded-lg text-xs" onClick={() => openEdit(selected)}>
+                      <Pencil className="h-3 w-3" /> 编辑
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-8 gap-1.5 rounded-lg border-destructive/30 text-xs text-destructive hover:bg-destructive hover:text-white"
+                      onClick={() => handleDelete(selected.id)}
+                    >
+                      <Trash2 className="h-3 w-3" /> 删除
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <div />
+              )}
+            </div>
           </div>
-        </div>
 
-        {/* 右侧详情 */}
-        <div
-          className={cn(
-            "flex flex-1 flex-col bg-background",
-            isMobile && "fixed inset-0 z-30 bg-background pt-14",
-            isMobile && !showDetail && "hidden",
-          )}
-        >
-          {selected ? (
-            <PasswordDetail entry={selected} onEdit={openEdit} onDelete={handleDelete} />
-          ) : (
-            <div className="flex flex-1 flex-col items-center justify-center">
-              <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-muted/60">
-                <KeyRound className="h-7 w-7 text-muted-foreground/30" />
+          {/* 主体内容 */}
+          <div className="flex flex-1 overflow-hidden">
+            <AppSidebar
+              searchValue={searchKeyword}
+              onSearchChange={setSearch}
+              onExport={handleExport}
+              onImport={handleImport}
+              onLock={lock}
+            />
+
+            {/* 中间列表 */}
+            <div className="flex w-80 lg:w-[340px] flex-col border-r border-border/60 bg-card">
+              <div ref={listParentRef} className="scrollbar-thin flex-1 overflow-y-auto">
+                {loading ? (
+                  <div className="flex flex-col items-center justify-center py-16">
+                    <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+                    <p className="mt-3 text-xs text-muted-foreground">加载中</p>
+                  </div>
+                ) : passwords.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center py-16 text-center">
+                    <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-muted">
+                      <KeyRound className="h-5 w-5 text-muted-foreground/50" />
+                    </div>
+                    <p className="text-sm text-muted-foreground">暂无密码记录</p>
+                    <p className="mt-1 text-xs text-muted-foreground/60">点击上方「添加」按钮创建</p>
+                  </div>
+                ) : (
+                  <div style={{ height: `${virtualizer.getTotalSize()}px`, width: "100%", position: "relative" }}>
+                    {virtualizer.getVirtualItems().map((virtualRow) => {
+                      const pw = passwords[virtualRow.index];
+                      return (
+                        <div
+                          key={pw.id}
+                          style={{
+                            position: "absolute",
+                            top: 0,
+                            left: 0,
+                            width: "100%",
+                            height: `${virtualRow.size}px`,
+                            transform: `translateY(${virtualRow.start}px)`,
+                          }}
+                        >
+                          <PasswordCard
+                            entry={pw}
+                            selected={selected?.id === pw.id}
+                            onClick={() => handleSelectPassword(pw)}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-              <p className="text-sm text-muted-foreground">选择一个密码查看详情</p>
             </div>
-          )}
-        </div>
-      </div>
+
+            {/* 右侧详情 */}
+            <div className="flex flex-1 flex-col bg-background">
+              {selected ? (
+                <PasswordDetail entry={selected} onEdit={openEdit} onDelete={handleDelete} />
+              ) : (
+                <div className="flex flex-1 flex-col items-center justify-center">
+                  <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-muted/60">
+                    <KeyRound className="h-7 w-7 text-muted-foreground/30" />
+                  </div>
+                  <p className="text-sm text-muted-foreground">选择一个密码查看详情</p>
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
 
       {/* 表单弹窗 */}
       <PasswordForm
@@ -506,31 +616,50 @@ export default function VaultPage() {
         defaultGroupId={typeof activeFilter === "number" ? activeFilter : null}
       />
 
-      {/* 删除确认 */}
-      <Dialog open={deleteId !== null} onOpenChange={(v) => !v && setDeleteId(null)}>
-        <DialogContent className="rounded-2xl sm:max-w-[380px]">
-          <DialogHeader>
-            <DialogTitle>确认删除</DialogTitle>
-            <DialogDescription>
-              {(() => {
-                const entry = passwords.find((p) => p.id === deleteId);
-                if (entry) {
-                  return `确定要删除「${entry.app_name}」(${entry.username}) 吗？此操作不可恢复。`;
-                }
-                return "删除后无法恢复，确定要删除该条密码记录吗？";
-              })()}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setDeleteId(null)}>
-              取消
-            </Button>
-            <Button variant="destructive" onClick={confirmDelete}>
-              删除
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* 删除确认：移动端 Bottom Sheet，桌面端 Dialog */}
+      {isCompactLayout ? (
+        <Sheet open={deleteId !== null} onOpenChange={(v) => !v && setDeleteId(null)}>
+          <SheetContent side="bottom" className="rounded-t-2xl pb-[calc(24px+env(safe-area-inset-bottom,0px))]">
+            <SheetHeader>
+              <SheetTitle>确认删除</SheetTitle>
+              <SheetDescription>
+                {(() => {
+                  const entry = passwords.find((p) => p.id === deleteId);
+                  if (entry) {
+                    return `确定要删除「${entry.app_name}」(${entry.username}) 吗？此操作不可恢复。`;
+                  }
+                  return "删除后无法恢复，确定要删除该条密码记录吗？";
+                })()}
+              </SheetDescription>
+            </SheetHeader>
+            <div className="mt-4 flex gap-3">
+              <Button variant="outline" className="flex-1 h-11" onClick={() => setDeleteId(null)}>取消</Button>
+              <Button variant="destructive" className="flex-1 h-11" onClick={confirmDelete}>删除</Button>
+            </div>
+          </SheetContent>
+        </Sheet>
+      ) : (
+        <Dialog open={deleteId !== null} onOpenChange={(v) => !v && setDeleteId(null)}>
+          <DialogContent className="rounded-2xl sm:max-w-[380px]">
+            <DialogHeader>
+              <DialogTitle>确认删除</DialogTitle>
+              <DialogDescription>
+                {(() => {
+                  const entry = passwords.find((p) => p.id === deleteId);
+                  if (entry) {
+                    return `确定要删除「${entry.app_name}」(${entry.username}) 吗？此操作不可恢复。`;
+                  }
+                  return "删除后无法恢复，确定要删除该条密码记录吗？";
+                })()}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="ghost" onClick={() => setDeleteId(null)}>取消</Button>
+              <Button variant="destructive" onClick={confirmDelete}>删除</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
 
       <ImportPasswordDialog open={!!importData} onClose={() => setImportData(null)} onConfirm={handleImportConfirm} />
     </div>

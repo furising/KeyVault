@@ -30,6 +30,7 @@
     "@radix-ui/react-switch": "^1.4.1",
     "@radix-ui/react-toast": "^1.2.15",
     "@radix-ui/react-tooltip": "^1.2.8",
+    "@tanstack/react-virtual": "^3.14.31",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-shell": "^2",
     "class-variance-authority": "^0.7.1",

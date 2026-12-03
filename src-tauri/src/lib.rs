@@ -6,11 +6,20 @@ use commands::{auth, backup, groups, passwords, settings, totp};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Android/iOS 上需要初始化 tao/wry 的移动端运行时
+    #[cfg(mobile)]
+    {
+        // Tauri mobile entry point handles this automatically via the attribute macro
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .setup(|_app| {
             // 初始化数据库
-            db::init_database().expect("Failed to initialize database");
+            if let Err(e) = db::init_database() {
+                eprintln!("Failed to initialize database: {}", e);
+                // 不 panic，让应用继续运行（前端会显示错误）
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

@@ -28,6 +28,7 @@ import ImportPasswordDialog from "@/components/ImportPasswordDialog";
 import SearchBar from "@/components/SearchBar";
 import SwipeableRow from "@/components/SwipeableRow";
 import { cn, describeError } from "@/lib/utils";
+import { IS_DESKTOP } from "@/lib/platform";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 /** 预定义的图标颜色 */
@@ -97,6 +98,8 @@ export default function VaultPage() {
   const debouncedSearch = useSearch(searchKeyword, 300);
 
   const [formOpen, setFormOpen] = useState(false);
+  /** 每次打开表单时递增，用 key 让 PasswordForm 重新挂载以重置内部状态 */
+  const [formKey, setFormKey] = useState(0);
   const [editEntry, setEditEntry] = useState<PasswordEntry | null>(null);
   /** 待确认删除的条目（保存整条，避免搜索/筛选后找不到名称） */
   const [deleteTarget, setDeleteTarget] = useState<PasswordEntry | null>(null);
@@ -387,11 +390,13 @@ export default function VaultPage() {
 
   const openEdit = useCallback((entry: PasswordEntry) => {
     setEditEntry(entry);
+    setFormKey((k) => k + 1);
     setFormOpen(true);
   }, []);
 
   const openCreate = useCallback(() => {
     setEditEntry(null);
+    setFormKey((k) => k + 1);
     setFormOpen(true);
   }, []);
 
@@ -478,8 +483,8 @@ export default function VaultPage() {
 
   return (
     <div className="flex h-screen flex-col bg-card" onPointerDownCapture={handleRootPointerDownCapture}>
-      {/* 标题栏拖拽区域：仅桌面端需要，移动端改为把安全区并入顶部栏，避免顶部过高 */}
-      {!isCompactLayout && (
+      {/* 标题栏拖拽区域：桌面平台始终需要（含缩窗后的 compact 布局），用于避开窗口控制按钮；移动端用系统状态栏安全区 */}
+      {IS_DESKTOP && (
         <div
           className="h-7 w-full shrink-0 border-b border-border/60"
           data-tauri-drag-region
@@ -691,16 +696,31 @@ export default function VaultPage() {
 
           {/* 侧边栏抽屉 */}
           <Sheet open={sidebarOpen} onOpenChange={(v) => !v && closeSidebar()}>
-            <SheetContent side="left" className="w-[min(280px,80vw)] p-0" {...swipeCloseDrawerGesture.handlers}>
-              <AppSidebar
-                compact
-                searchValue={searchKeyword}
-                onSearchChange={setSearch}
-                onFilterChange={handleSidebarFilterChange}
-                onExport={handleExport}
-                onImport={handleImport}
-                onLock={lock}
-              />
+            <SheetContent
+              side="left"
+              className="flex w-[min(280px,80vw)] flex-col bg-sidebar p-0 [&>button]:hidden"
+              {...swipeCloseDrawerGesture.handlers}
+            >
+              {/* 桌面无边框窗口：抽屉 inset-y-0 会盖住主体拖拽带，需单独预留 28px 避开红黄绿按钮。
+                  背景用 bg-sidebar 与下方 AppSidebar 内容区同色，避免出现色差分界。 */}
+              {IS_DESKTOP && (
+                <div
+                  className="h-7 w-full shrink-0 border-b border-sidebar-border bg-sidebar"
+                  data-tauri-drag-region
+                  onMouseDown={() => getCurrentWindow().startDragging()}
+                />
+              )}
+              <div className="min-h-0 flex-1">
+                <AppSidebar
+                  compact
+                  searchValue={searchKeyword}
+                  onSearchChange={setSearch}
+                  onFilterChange={handleSidebarFilterChange}
+                  onExport={handleExport}
+                  onImport={handleImport}
+                  onLock={lock}
+                />
+              </div>
             </SheetContent>
           </Sheet>
         </>
@@ -838,6 +858,7 @@ export default function VaultPage() {
 
       {/* 表单弹窗 */}
       <PasswordForm
+        key={formKey}
         open={formOpen}
         onClose={() => {
           setFormOpen(false);

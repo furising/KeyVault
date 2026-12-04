@@ -20,7 +20,7 @@
         "resizable": true,
         "fullscreen": false,
         "center": true,
-        "minWidth": 800,
+        "minWidth": 400,
         "minHeight": 600
       }
     ],
